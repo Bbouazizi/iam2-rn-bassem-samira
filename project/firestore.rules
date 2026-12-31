@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /studyGroups/{groupId} {
+      function uid() {
+        return request.auth.uid;
+      }
+      function group() {
+        return get(/databases/$(database)/documents/studyGroups/$(groupId)).data;
+      }
+      function onlyMembersChange() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds']);
+      }
+      function joins() {
+        return !(uid() in resource.data.memberIds)
+          && request.resource.data.memberIds == resource.data.memberIds.concat([uid()]);
+      }
+      function leaves() {
+        return uid() != resource.data.ownerId
+          && uid() in resource.data.memberIds
+          && request.resource.data.memberIds == resource.data.memberIds.removeAll([uid()]);
+      }
+
+      allow read: if request.auth != null && uid() in resource.data.memberIds;
+      allow create: if request.auth != null
+        && request.resource.data.ownerId == uid()
+        && request.resource.data.memberIds == [uid()]
+        && request.resource.data.name is string
+        && request.resource.data.subject is string;
+      allow update: if request.auth != null && onlyMembersChange() && (joins() || leaves());
+      allow delete: if request.auth != null && resource.data.ownerId == uid();
+
+      match /exams/{examId} {
+        allow read: if request.auth != null && uid() in group().memberIds;
+        allow create: if request.auth != null
+          && uid() in group().memberIds
+          && request.resource.data.createdBy == uid()
+          && request.resource.data.title is string
+          && request.resource.data.dueAt is number;
+        allow delete: if request.auth != null
+          && uid() in group().memberIds
+          && (resource.data.createdBy == uid() || group().ownerId == uid());
+      }
+    }
+  }
+}
